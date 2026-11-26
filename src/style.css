@@ -1982,6 +1982,96 @@ kbd {
   letter-spacing: 0.8px;
 }
 
+/* ==========================================================================
+   PAUSE & PLAYABILITY SETTINGS MODAL
+   ========================================================================== */
+#pause-modal {
+  background: rgba(6, 9, 17, 0.84);
+  z-index: 115;
+}
+
+.pause-window {
+  width: 92%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 26px 28px;
+  background: var(--surface-1);
+  border: 3px solid var(--color-cyan-bright);
+  box-shadow: 8px 8px 0 #03050b;
+}
+
+.pause-title {
+  font-family: var(--font-pixel);
+  font-size: 24px;
+  text-align: center;
+  color: var(--color-amber-bright);
+  letter-spacing: 3px;
+  text-shadow: 3px 3px 0 #04070e;
+}
+
+.pause-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  background: var(--surface-2);
+  border: 2px solid var(--border-dim);
+}
+
+.pause-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pause-lbl {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-white);
+  letter-spacing: 0.8px;
+}
+
+.pause-val {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--color-cyan-bright);
+  min-width: 40px;
+  text-align: right;
+}
+
+#slider-volume {
+  flex: 1;
+  accent-color: var(--color-amber-bright);
+  cursor: pointer;
+}
+
+.pause-toggle-btn {
+  min-width: 78px;
+  padding: 6px 12px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 800;
+  background: #0c1424;
+  border: 2px solid var(--color-cyan-bright);
+  color: var(--color-cyan-bright);
+  cursor: pointer;
+}
+
+.pause-toggle-btn:hover {
+  background: var(--surface-3);
+}
+
+.pause-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 @media (max-width: 820px) {
   .draft-cards-row {
     grid-template-columns: 1fr;

@@ -2,6 +2,7 @@
 import { GameEngine } from './engine';
 import { ALL_RELIC_ITEMS } from './items';
 import { resetHUDCache } from './hud';
+import { soundEngine } from './audio';
 import { clearRunSave, describeRunSave, loadRunSave, writeRunSave } from './save';
 import type { SurvivorId, UpgradeCard } from './types';
 
@@ -22,6 +23,10 @@ function initApp() {
   };
   engine.onUpgradeDraftClose = () => {
     document.getElementById('upgrade-draft-modal')?.classList.add('hidden');
+  };
+  engine.onPauseChange = (paused) => {
+    document.getElementById('pause-modal')?.classList.toggle('hidden', !paused);
+    if (paused) syncPauseSettingsUI();
   };
 
   engine.onGameOver = (stats) => {
@@ -130,15 +135,61 @@ function setupMenuBindings() {
     returnToMenu();
   });
 
+  // Pause & Playability Settings bindings
+  document.getElementById('btn-resume-run')?.addEventListener('click', () => engine?.togglePause(false));
+  document.getElementById('btn-pause-menu')?.addEventListener('click', () => {
+    document.getElementById('pause-modal')?.classList.add('hidden');
+    returnToMenu();
+  });
+
+  const volSlider = document.getElementById('slider-volume') as HTMLInputElement | null;
+  volSlider?.addEventListener('input', () => {
+    const pct = Number(volSlider.value) || 0;
+    soundEngine.setVolume(pct / 100);
+    const lbl = document.getElementById('val-volume');
+    if (lbl) lbl.textContent = `${pct}%`;
+  });
+
+  document.getElementById('btn-setting-shake')?.addEventListener('click', () => {
+    if (!engine) return;
+    const next = engine.shakeStrength >= 0.9 ? 0.5 : engine.shakeStrength >= 0.4 ? 0 : 1;
+    engine.setShakeStrength(next);
+    syncPauseSettingsUI();
+  });
+
+  document.getElementById('btn-setting-hitstop')?.addEventListener('click', () => {
+    if (!engine) return;
+    engine.setHitStopEnabled(!engine.hitStopEnabled);
+    syncPauseSettingsUI();
+  });
+
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' || e.code === 'KeyP') {
       if (!document.getElementById('codex-modal')?.classList.contains('hidden')) {
         document.getElementById('codex-modal')?.classList.add('hidden');
       } else if (engine && engine.running && !engine.pausedForUpgrade) {
-        returnToMenu();
+        engine.togglePause();
       }
     }
   });
+}
+
+function syncPauseSettingsUI() {
+  if (!engine) return;
+  const volSlider = document.getElementById('slider-volume') as HTMLInputElement | null;
+  const volVal = document.getElementById('val-volume');
+  const pct = Math.round(soundEngine.volume * 100);
+  if (volSlider) volSlider.value = String(pct);
+  if (volVal) volVal.textContent = `${pct}%`;
+
+  const shakeBtn = document.getElementById('btn-setting-shake');
+  if (shakeBtn) {
+    shakeBtn.textContent = engine.shakeStrength >= 0.9 ? '100%' : engine.shakeStrength >= 0.4 ? '50%' : 'OFF';
+  }
+  const hsBtn = document.getElementById('btn-setting-hitstop');
+  if (hsBtn) {
+    hsBtn.textContent = engine.hitStopEnabled ? 'ON' : 'OFF';
+  }
 }
 
 function refreshContinueButton() {
@@ -212,10 +263,12 @@ function returnToMenu() {
 
   engine.running = false;
   engine.pausedForUpgrade = false;
+  engine.pausedByUser = false;
 
   refreshContinueButton();
 
   document.getElementById('main-menu-overlay')?.classList.remove('hidden');
+  document.getElementById('pause-modal')?.classList.add('hidden');
   document.getElementById('gameover-modal')?.classList.add('hidden');
   document.getElementById('upgrade-draft-modal')?.classList.add('hidden');
 

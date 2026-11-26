@@ -96,9 +96,30 @@ export class GameEngine {
   lunarStored = 0;
   camX = 0;
   camY = 0;
-  shake = 0;
+  private lookAheadX = 0;
+  private lookAheadY = 0;
+
+  // Game-feel trauma screen shake + hit-stop (decays in real time, never buzzes!)
+  trauma = 0;
+  private traumaClock = 0;
+  shakeOffsetX = 0;
+  shakeOffsetY = 0;
+  shakeStrength = Number(localStorage.getItem('cs207_shake') ?? '1');
+  hitStopEnabled = (localStorage.getItem('cs207_hitstop') ?? '1') !== '0';
+  private hitStopTimer = 0;
+
+  // Backwards-compatible shake shim forwarding to trauma
+  get shake(): number {
+    return this.trauma * this.trauma * 24 * this.shakeStrength;
+  }
+  set shake(val: number) {
+    if (val <= 0) this.trauma = 0;
+    else this.addTrauma(Math.min(0.95, val / 28));
+  }
+
   running = false;
   pausedForUpgrade = false;
+  pausedByUser = false;
   deathTimer = -1;
   directorCredits = 25;
   spawnTimer = 1.5;
@@ -140,7 +161,51 @@ export class GameEngine {
   onGameOver: ((stats: Record<string, string>) => void) | null = null;
   onUpgradeDraftOpen: ((cards: UpgradeCard[], title: string, subtitle: string) => void) | null = null;
   onUpgradeDraftClose: (() => void) | null = null;
+  onPauseChange: ((paused: boolean) => void) | null = null;
   private lastTs = 0;
+
+  addTrauma(amount: number) {
+    this.trauma = Math.min(1.0, Math.max(this.trauma, this.trauma + amount * 0.65));
+  }
+
+  triggerHitStop(duration = 0.045) {
+    if (!this.hitStopEnabled || this.hitStopTimer > 0) return;
+    this.hitStopTimer = Math.min(0.12, duration);
+  }
+
+  setShakeStrength(strength: number) {
+    this.shakeStrength = Math.max(0, Math.min(1, strength));
+    try { localStorage.setItem('cs207_shake', String(this.shakeStrength)); } catch { /* ignore */ }
+  }
+
+  setHitStopEnabled(on: boolean) {
+    this.hitStopEnabled = on;
+    try { localStorage.setItem('cs207_hitstop', on ? '1' : '0'); } catch { /* ignore */ }
+  }
+
+  togglePause(force?: boolean): boolean {
+    if (!this.running || this.pausedForUpgrade || !this.player || this.player.isDead) return false;
+    this.pausedByUser = force !== undefined ? force : !this.pausedByUser;
+    if (this.pausedByUser) {
+      this.mouseScreen.left = false;
+      this.keys.clear();
+      writeRunSave(this);
+    }
+    this.onPauseChange?.(this.pausedByUser);
+    return this.pausedByUser;
+  }
+
+  snapCamera() {
+    if (!this.player) return;
+    const vw = this.pixelW * WORLD_PER_PIXEL;
+    const vh = this.pixelH * WORLD_PER_PIXEL;
+    this.lookAheadX = 0;
+    this.lookAheadY = 0;
+    const targetX = this.player.x - vw / 2;
+    const targetY = this.player.y - vh / 2;
+    this.camX = this.worldWidth > vw ? Math.max(0, Math.min(this.worldWidth - vw, targetX)) : (this.worldWidth - vw) / 2;
+    this.camY = this.worldHeight > vh ? Math.max(0, Math.min(this.worldHeight - vh, targetY)) : (this.worldHeight - vh) / 2;
+  }
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -448,7 +513,25 @@ export class GameEngine {
     }
 
     if (this.running) {
-      if (this.pausedForUpgrade) {
+      // Update trauma shake in real time so shake keeps decaying during hit-stop (game-feel skill)
+      if (this.trauma > 0) {
+        this.trauma = Math.max(0, this.trauma - 2.2 * dt);
+        this.traumaClock += dt * 30;
+        const mag = this.trauma * this.trauma * 24 * this.shakeStrength;
+        this.shakeOffsetX = mag * Math.sin(this.traumaClock * 1.7);
+        this.shakeOffsetY = mag * Math.sin(this.traumaClock * 2.3);
+        if (this.trauma === 0) {
+          this.shakeOffsetX = 0;
+          this.shakeOffsetY = 0;
+        }
+      } else {
+        this.shakeOffsetX = 0;
+        this.shakeOffsetY = 0;
+      }
+
+      if (this.pausedByUser) {
+        // User pause menu open — keep rendering frozen frame cleanly
+      } else if (this.pausedForUpgrade) {
         // AI auto-pilot picks highest-rarity card after a brief preview so AI Demo never stalls
         if (this.ai.enabled && this.activeUpgradeCards) {
           this.aiAutoPickTimer -= dt;
@@ -464,7 +547,13 @@ export class GameEngine {
           }
         }
       } else {
-        this.update(dt);
+        // Hit-stop scales simulation dt cleanly while expiring in real time
+        let simDt = dt;
+        if (this.hitStopTimer > 0) {
+          this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+          simDt = dt * 0.05;
+        }
+        this.update(simDt);
       }
     }
 
@@ -849,6 +938,7 @@ export class GameEngine {
             target.cooldown = 1.0;
             pipe.cooldown = 1.0;
             p.invuln = 0.5;
+            this.snapCamera(); // Hard-cut camera on warp to prevent slingshot (camera-systems skill)
             soundEngine.playPipeWarp();
             this.spawnBurst(pipe.x, pipe.y, '#00ff88', 22, 240);
             this.spawnBurst(target.x, target.y, '#00ff88', 22, 240);
@@ -1027,6 +1117,13 @@ export class GameEngine {
               pr.life = 0;
               this.createExplosion(pr.x, pr.y, 180 * blastMult, pr.damage, '#ff2a2a', true, 'player');
             } else {
+              // Tactile knockback impulse (shotgun pushes hordes back cleanly!)
+              const kbForce = pr.kind === 'pellet' ? 270 : 85;
+              const pSpd = Math.hypot(pr.vx, pr.vy) || 1;
+              const kbResist = en.isBoss ? 0.12 : 1.0;
+              en.vx += (pr.vx / pSpd) * kbForce * kbResist;
+              en.vy += (pr.vy / pSpd) * kbForce * kbResist;
+
               this.damageEnemy(en, pr.damage, { procs: pr.procs, canCrit: true, color: pr.color });
               this.spawnSparks(pr.x, pr.y, pr.color, 3);
               if (pr.pierce > 0) pr.pierce--;
@@ -1150,8 +1247,12 @@ export class GameEngine {
     }
 
     if (this.hitSfxCooldown <= 0) {
-      soundEngine.playHitmarker();
+      soundEngine.playHitmarker(crit, p.comboMultiplier);
       this.hitSfxCooldown = 0.045;
+    }
+    if (crit && dmg >= 35) {
+      this.addTrauma(0.14);
+      this.triggerHitStop(0.032);
     }
 
     const rounded = Math.round(dmg);
@@ -1225,7 +1326,8 @@ export class GameEngine {
     this.spawnBurst(en.x, en.y, col, en.isBoss ? 75 : 14, en.isBoss ? 520 : 210);
 
     if (en.isBoss) {
-      this.shake = 26;
+      this.addTrauma(0.9);
+      this.triggerHitStop(0.095);
       this.bosses = this.bosses.filter(b => !b.isDead);
       this.spawnPickup('boss_relic', en.x - 24, en.y, 0, getRandomRelic('rare'));
       this.spawnPickup('ammo', en.x + 28, en.y, 60);
@@ -1271,10 +1373,18 @@ export class GameEngine {
       const allowProcs = procs && this.inExplosionDepth === 1 && owner === 'player';
 
       if (owner === 'player') {
+        if (radius >= 140) {
+          this.addTrauma(0.45);
+          this.triggerHitStop(0.042);
+        }
         for (const en of this.enemies) {
           if (en.isDead) continue;
           const d = Math.hypot(en.x - x, en.y - y);
           if (d < radius + en.radius) {
+            const kbResist = en.isBoss ? 0.15 : 1.0;
+            const invD = 1 / Math.max(12, d);
+            en.vx += (en.x - x) * invD * 340 * kbResist;
+            en.vy += (en.y - y) * invD * 340 * kbResist;
             this.damageEnemy(en, damage, { procs: allowProcs, canCrit: true, color });
           }
         }
@@ -1479,21 +1589,30 @@ export class GameEngine {
     this.rings = this.rings.filter(r => r.life > 0);
 
     for (const b of this.blocks) b.bumpOffset = Math.max(0, b.bumpOffset - dt * 6);
-    this.shake = Math.max(0, this.shake - dt * 35);
   }
 
   updateCamera(dt: number) {
     const p = this.player!;
     const vw = this.pixelW * WORLD_PER_PIXEL;
     const vh = this.pixelH * WORLD_PER_PIXEL;
-    const tx = p.x - vw / 2 + Math.cos(p.aimAngle) * 60;
-    const ty = p.y - vh / 2 + Math.sin(p.aimAngle) * 60;
 
-    this.camX += (tx - this.camX) * Math.min(1, dt * 6.5);
-    this.camY += (ty - this.camY) * Math.min(1, dt * 6.5);
+    // Frame-rate-independent exponential smoothing for aim look-ahead & follow (camera-systems skill)
+    const goalLookX = Math.cos(p.aimAngle) * 72;
+    const goalLookY = Math.sin(p.aimAngle) * 72;
+    const lookT = 1 - Math.exp(-5.5 * dt);
+    this.lookAheadX += (goalLookX - this.lookAheadX) * lookT;
+    this.lookAheadY += (goalLookY - this.lookAheadY) * lookT;
 
-    this.camX = Math.max(0, Math.min(this.worldWidth - vw, this.camX));
-    this.camY = Math.max(0, Math.min(this.worldHeight - vh, this.camY));
+    const tx = p.x - vw / 2 + this.lookAheadX;
+    const ty = p.y - vh / 2 + this.lookAheadY;
+    const followT = 1 - Math.exp(-8.5 * dt);
+
+    this.camX += (tx - this.camX) * followT;
+    this.camY += (ty - this.camY) * followT;
+
+    // Clamp view rect (center on axis if arena is smaller than viewport)
+    this.camX = this.worldWidth > vw ? Math.max(0, Math.min(this.worldWidth - vw, this.camX)) : (this.worldWidth - vw) / 2;
+    this.camY = this.worldHeight > vh ? Math.max(0, Math.min(this.worldHeight - vh, this.camY)) : (this.worldHeight - vh) / 2;
   }
 
   onPlayerDeath() {

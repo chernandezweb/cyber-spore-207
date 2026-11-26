@@ -313,6 +313,32 @@
         </div>
       </div>
 
+      <!-- PAUSE & PLAYABILITY SETTINGS MODAL ([ESC] / [P]) -->
+      <div id="pause-modal" class="overlay-screen hidden">
+        <div class="pause-window">
+          <h2 class="pause-title">PAUSED</h2>
+          <div class="pause-settings">
+            <label class="pause-row">
+              <span class="pause-lbl">VOLUME</span>
+              <input id="slider-volume" type="range" min="0" max="100" value="85" />
+              <span class="pause-val" id="val-volume">85%</span>
+            </label>
+            <div class="pause-row">
+              <span class="pause-lbl">SCREEN SHAKE</span>
+              <button id="btn-setting-shake" class="pause-toggle-btn" type="button">100%</button>
+            </div>
+            <div class="pause-row">
+              <span class="pause-lbl">HIT-STOP JUICE</span>
+              <button id="btn-setting-hitstop" class="pause-toggle-btn" type="button">ON</button>
+            </div>
+          </div>
+          <div class="pause-actions">
+            <button id="btn-resume-run" class="btn-primary-launch" type="button">▶ RESUME [ESC]</button>
+            <button id="btn-pause-menu" class="btn-secondary-launch" type="button">⌂ SAVE &amp; MAIN MENU</button>
+          </div>
+        </div>
+      </div>
+
       <!-- DEAD CELLS-STYLE 3-CARD UPGRADE SELECTION MODAL -->
       <div id="upgrade-draft-modal" class="overlay-screen hidden">
         <div class="draft-window">

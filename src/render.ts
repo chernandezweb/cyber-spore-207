@@ -26,8 +26,9 @@ export function renderGame(e: any) {
   if (!e.player) return;
 
   const atlas = getPixelAtlas();
-  const shakeX = e.shake > 0.2 ? Math.round(((Math.random() - 0.5) * e.shake) * INV_SCALE) : 0;
-  const shakeY = e.shake > 0.2 ? Math.round(((Math.random() - 0.5) * e.shake) * INV_SCALE) : 0;
+  // Smooth trauma-based summed-sine camera shake (zero random-buzz jitter, game-feel skill)
+  const shakeX = Math.round((e.shakeOffsetX || 0) * INV_SCALE);
+  const shakeY = Math.round((e.shakeOffsetY || 0) * INV_SCALE);
   const ox = Math.round(e.camX * INV_SCALE) - shakeX;
   const oy = Math.round(e.camY * INV_SCALE) - shakeY;
 
@@ -168,6 +169,19 @@ export function renderGame(e: any) {
         const blink = p.invuln > 0 && p.starTime <= 0 && Math.floor(e.globalTime * 20) % 2 === 0;
         if (!blink) drawSurvivorPixel(ctx, p, px, py, e.globalTime);
         if (p.bladeStormTime > 0) drawPixelBladeStorm(ctx, p, px, py);
+        // World-space Dash recharge bar right under survivor's feet
+        if (p.dashCooldownTimer > 0 && p.def.dashCooldown > 0) {
+          const pct = Math.max(0, Math.min(1, 1 - p.dashCooldownTimer / p.def.dashCooldown));
+          const bw = 16;
+          const bx = px - (bw >> 1);
+          const by = py + 8;
+          ctx.fillStyle = '#090d18';
+          ctx.fillRect(bx - 1, by - 1, bw + 2, 4);
+          ctx.fillStyle = '#1b2b42';
+          ctx.fillRect(bx, by, bw, 2);
+          ctx.fillStyle = '#38e8ff';
+          ctx.fillRect(bx, by, Math.max(1, Math.round(bw * pct)), 2);
+        }
       },
     });
   }
@@ -190,7 +204,9 @@ export function renderGame(e: any) {
   // 9. Crisp Pixel Floating Damage Numbers
   drawPixelDamageNumbers(ctx, e, toPx, toPy);
 
-  // 10. Pixel Aim Crosshair & Low-HP Border Pulse
+  // 10. Off-Screen Boss/Portal Pointers, Pixel Minimap, Aim Crosshair & Low-HP Pulse
+  drawOffscreenPointers(ctx, e, toPx, toPy, pw, ph);
+  drawPixelMinimap(ctx, e, pw, ph);
   drawScreenOverlays(ctx, e, pw, ph);
 }
 
@@ -618,6 +634,120 @@ function drawPixelDamageNumbers(ctx: Ctx, e: any, toPx: (x: number) => number, t
   ctx.globalAlpha = 1;
 }
 
+function drawOffscreenPointers(ctx: Ctx, e: any, toPx: (x: number) => number, toPy: (y: number) => number, pw: number, ph: number) {
+  if (!e.running) return;
+  const targets: { x: number; y: number; color: string; label: string }[] = [];
+
+  for (const b of (e.bosses || [])) {
+    if (!b.isDead) targets.push({ x: b.x, y: b.y, color: '#ff2a7a', label: 'BOSS' });
+  }
+  if (e.teleporter && e.teleporter.state === 'portal_open') {
+    targets.push({ x: e.teleporter.x, y: e.teleporter.y, color: '#38e8ff', label: 'WARP' });
+  }
+
+  const marginX = 22;
+  const marginTop = 44;
+  const marginBot = 62;
+  const cx = pw * 0.5;
+  const cy = ph * 0.5;
+
+  for (const tgt of targets) {
+    const sx = toPx(tgt.x);
+    const sy = toPy(tgt.y);
+    if (sx >= 14 && sx <= pw - 14 && sy >= 14 && sy <= ph - 14) continue;
+
+    const ang = Math.atan2(sy - cy, sx - cx);
+    const cos = Math.cos(ang);
+    const sin = Math.sin(ang);
+    const maxRx = pw * 0.5 - marginX;
+    const maxRy = ph * 0.5 - Math.max(marginTop, marginBot);
+    const scale = Math.min(Math.abs(maxRx / (cos || 0.001)), Math.abs(maxRy / (sin || 0.001)));
+    const px = Math.round(Math.max(marginX, Math.min(pw - marginX, cx + cos * scale)));
+    const py = Math.round(Math.max(marginTop, Math.min(ph - marginBot, cy + sin * scale)));
+
+    // Crisp pulsing pixel diamond + label
+    const pulse = Math.floor(e.globalTime * 8) % 2 === 0;
+    ctx.fillStyle = '#090d18';
+    ctx.fillRect(px - 5, py - 5, 10, 10);
+    ctx.fillStyle = pulse ? '#ffffff' : tgt.color;
+    ctx.fillRect(px - 4, py - 4, 8, 8);
+    ctx.fillStyle = tgt.color;
+    ctx.fillRect(px - 2, py - 2, 4, 4);
+  }
+}
+
+/** Crisp retro pixel minimap in the bottom-right corner of the 640x360 framebuffer */
+function drawPixelMinimap(ctx: Ctx, e: any, pw: number, ph: number) {
+  if (!e.running || !e.player) return;
+  const mw = 84;
+  const mh = 63;
+  const mx = pw - mw - 10;
+  const my = ph - mh - 56; // sits cleanly above the bottom weapon dock!
+  const sx = mw / e.worldWidth;
+  const sy = mh / e.worldHeight;
+
+  // Frame & dark tactical backdrop
+  ctx.fillStyle = '#090d18';
+  ctx.fillRect(mx - 2, my - 2, mw + 4, mh + 4);
+  ctx.fillStyle = '#465d8a';
+  ctx.fillRect(mx - 1, my - 1, mw + 2, mh + 2);
+  ctx.fillStyle = '#0d1524';
+  ctx.fillRect(mx, my, mw, mh);
+
+  // Bunker walls
+  ctx.fillStyle = '#293b5c';
+  for (const w of e.walls as WallBlock[]) {
+    ctx.fillRect(
+      mx + Math.floor(w.x * sx),
+      my + Math.floor(w.y * sy),
+      Math.max(1, Math.ceil(w.w * sx)),
+      Math.max(1, Math.ceil(w.h * sy))
+    );
+  }
+
+  // Corner Warp Pipes (emerald green)
+  ctx.fillStyle = '#22e58a';
+  for (const pipe of e.pipes as WarpPipe[]) {
+    ctx.fillRect(mx + Math.round(pipe.x * sx) - 1, my + Math.round(pipe.y * sy) - 1, 3, 3);
+  }
+
+  // Unbroken [?] Question Blocks (gold)
+  ctx.fillStyle = '#ffbe0b';
+  for (const b of e.blocks as QuestionBlock[]) {
+    if (b.hit) continue;
+    ctx.fillRect(mx + Math.round((b.x + b.w * 0.5) * sx), my + Math.round((b.y + b.h * 0.5) * sy), 2, 2);
+  }
+
+  // Bio-Monolith Teleporter
+  if (e.teleporter) {
+    const tp = e.teleporter;
+    ctx.fillStyle = tp.state === 'idle' ? '#ff4455' : tp.state === 'portal_open' ? '#38e8ff' : '#ffe066';
+    ctx.fillRect(mx + Math.round(tp.x * sx) - 2, my + Math.round(tp.y * sy) - 2, 4, 4);
+  }
+
+  // Enemies & Bosses
+  for (const en of e.enemies) {
+    if (en.isDead) continue;
+    const ex = mx + Math.round(en.x * sx);
+    const ey = my + Math.round(en.y * sy);
+    if (en.isBoss) {
+      ctx.fillStyle = '#ff2a7a';
+      ctx.fillRect(ex - 2, ey - 2, 4, 4);
+    } else {
+      ctx.fillStyle = '#ff6688';
+      ctx.fillRect(ex, ey, 1, 1);
+    }
+  }
+
+  // Player dot (bright yellow with 1px dark rim)
+  const px = mx + Math.round(e.player.x * sx);
+  const py = my + Math.round(e.player.y * sy);
+  ctx.fillStyle = '#090d18';
+  ctx.fillRect(px - 2, py - 2, 5, 5);
+  ctx.fillStyle = '#ffe066';
+  ctx.fillRect(px - 1, py - 1, 3, 3);
+}
+
 function drawScreenOverlays(ctx: Ctx, e: any, pw: number, ph: number) {
   const p = e.player;
   // Low-HP crisp pulsing pixel frame border
@@ -631,7 +761,7 @@ function drawScreenOverlays(ctx: Ctx, e: any, pw: number, ph: number) {
   }
 
   // Crisp pixel aiming crosshair in manual mode
-  if (e.running && !e.pausedForUpgrade && !e.ai.enabled) {
+  if (e.running && !e.pausedForUpgrade && !e.pausedByUser && !e.ai.enabled) {
     const rect = e.canvas.getBoundingClientRect();
     const mx = Math.round(((e.mouseScreen.x - rect.left) / Math.max(1, rect.width)) * pw);
     const my = Math.round(((e.mouseScreen.y - rect.top) / Math.max(1, rect.height)) * ph);

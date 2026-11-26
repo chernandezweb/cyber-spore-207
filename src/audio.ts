@@ -4,24 +4,50 @@
 class SoundSynthesizer {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
   public enabled: boolean = true;
+  public volume: number = Number(localStorage.getItem('cs207_vol') ?? '0.85');
   private noiseBuffer: AudioBuffer | null = null;
   private distortionNode: WaveShaperNode | null = null;
+
+  private computeGain(): number {
+    if (!this.enabled || this.volume <= 0.001) return 0;
+    // Squared slider-to-gain mapping per audio-design skill (even perceived loudness across travel)
+    const v = Math.max(0, Math.min(1, this.volume));
+    return v * v * 0.55;
+  }
+
+  public setVolume(slider01: number) {
+    this.volume = Math.max(0, Math.min(1, slider01));
+    try { localStorage.setItem('cs207_vol', this.volume.toFixed(2)); } catch { /* ignore */ }
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.computeGain(), this.ctx.currentTime, 0.015);
+    }
+  }
 
   private init() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(0.4, this.ctx.currentTime);
+      this.masterGain.gain.setValueAtTime(this.computeGain(), this.ctx.currentTime);
 
-      // Create a master saturation / soft-clipper to give gunshots heavy tactile warmth
+      // Master safety limiter prevents clipping during chain barrels & swarms (audio-design skill)
+      this.limiter = this.ctx.createDynamicsCompressor();
+      this.limiter.threshold.setValueAtTime(-8, this.ctx.currentTime);
+      this.limiter.knee.setValueAtTime(12, this.ctx.currentTime);
+      this.limiter.ratio.setValueAtTime(8, this.ctx.currentTime);
+      this.limiter.attack.setValueAtTime(0.003, this.ctx.currentTime);
+      this.limiter.release.setValueAtTime(0.15, this.ctx.currentTime);
+
+      // Soft-clipping warmth for ordnance
       this.distortionNode = this.ctx.createWaveShaper();
       this.distortionNode.curve = this.createDistortionCurve(18) as any;
       this.distortionNode.oversample = '2x';
       this.distortionNode.connect(this.masterGain);
 
-      this.masterGain.connect(this.ctx.destination);
+      this.masterGain.connect(this.limiter);
+      this.limiter.connect(this.ctx.destination);
       this.generateNoiseBuffer();
     }
     if (this.ctx.state === 'suspended') {
@@ -56,7 +82,7 @@ class SoundSynthesizer {
   public toggle(): boolean {
     this.enabled = !this.enabled;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setValueAtTime(this.enabled ? 0.4 : 0, this.ctx.currentTime);
+      this.masterGain.gain.setTargetAtTime(this.computeGain(), this.ctx.currentTime, 0.015);
     }
     return this.enabled;
   }
@@ -279,13 +305,15 @@ class SoundSynthesizer {
     if (!this.ctx || !this.distortionNode || !this.noiseBuffer) return;
 
     const now = this.ctx.currentTime;
+    const jitter = 0.88 + Math.random() * 0.24;
 
-    // 1. Noise rumble
+    // 1. Noise rumble with organic pitch variation
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
+    noise.playbackRate.value = jitter;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.setValueAtTime(1400 * jitter, now);
     filter.frequency.exponentialRampToValueAtTime(70, now + 0.6);
 
     const noiseGain = this.ctx.createGain();
@@ -339,26 +367,29 @@ class SoundSynthesizer {
     noise.stop(now + 0.17);
   }
 
-  // Hitmarker tick
-  public playHitmarker() {
+  // Hitmarker tick with combo-scaled pitch & crisp crit crunch (audio-design variation)
+  public playHitmarker(crit = false, comboMult = 1) {
     if (!this.enabled) return;
     this.init();
     if (!this.ctx || !this.masterGain) return;
 
     const now = this.ctx.currentTime;
+    const jitter = 0.94 + Math.random() * 0.12;
+    const comboLift = 1 + Math.min(0.32, (comboMult - 1) * 0.04);
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(2400, now);
-    osc.frequency.exponentialRampToValueAtTime(1200, now + 0.03);
+    osc.type = crit ? 'square' : 'triangle';
+    const baseFreq = (crit ? 2900 : 2250) * jitter * comboLift;
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.48, now + (crit ? 0.048 : 0.03));
 
-    gain.gain.setValueAtTime(0.12, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+    gain.gain.setValueAtTime(crit ? 0.18 : 0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (crit ? 0.055 : 0.035));
 
     osc.connect(gain);
     gain.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.04);
+    osc.stop(now + (crit ? 0.06 : 0.04));
   }
 
   // Alias methods for compatibility
