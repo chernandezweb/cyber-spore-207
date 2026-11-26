@@ -139,10 +139,13 @@ export class GameEngine {
   pendingNextStage = false;
   private aiAutoPickTimer = 0;
 
-  // Recursion & audio flood guards
+  // Recursion, audio & perf flood guards
   private inExplosionDepth = 0;
   private explosionSfxCooldown = 0;
   private hitSfxCooldown = 0;
+  private lightningCooldown = 0;
+  private hitStopCooldown = 0;
+  private starContactTimer = 0;
   private saveTimer = 2.0;
   private fpsAccum = 0;
   private fpsFrames = 0;
@@ -168,9 +171,11 @@ export class GameEngine {
     this.trauma = Math.min(1.0, Math.max(this.trauma, this.trauma + amount * 0.65));
   }
 
-  triggerHitStop(duration = 0.045) {
+  triggerHitStop(duration = 0.045, bypassCooldown = false) {
     if (!this.hitStopEnabled || this.hitStopTimer > 0) return;
-    this.hitStopTimer = Math.min(0.12, duration);
+    if (!bypassCooldown && this.hitStopCooldown > 0) return;
+    this.hitStopTimer = Math.min(0.10, duration);
+    this.hitStopCooldown = 0.45; // Never chain-freeze during rapid combat!
   }
 
   setShakeStrength(strength: number) {
@@ -566,6 +571,9 @@ export class GameEngine {
     this.time += p.isDead ? 0 : dt;
     this.explosionSfxCooldown = Math.max(0, this.explosionSfxCooldown - dt);
     this.hitSfxCooldown = Math.max(0, this.hitSfxCooldown - dt);
+    this.lightningCooldown = Math.max(0, this.lightningCooldown - dt);
+    this.hitStopCooldown = Math.max(0, this.hitStopCooldown - dt);
+    this.starContactTimer = Math.max(0, this.starContactTimer - dt);
 
     this.readInput();
     if (this.ai.enabled && !p.isDead) this.ai.update(this, dt);
@@ -681,15 +689,20 @@ export class GameEngine {
       castSpecialSkill(this);
     }
 
-    // Blade Storm ticking (FIXED: rate-limited to 8 ticks/sec so it never causes proc-storm lag!)
+    // Blade Storm ticking (rate-limited + balanced against bosses so ults don't insta-delete titans)
     if (p.bladeStormTime > 0) {
       p.bladeAngle += dt * 8;
       if (p.bladeTickTimer <= 0) {
-        p.bladeTickTimer = 0.12;
+        p.bladeTickTimer = 0.16;
         for (const en of this.enemies) {
           if (en.isDead) continue;
           if (Math.hypot(en.x - p.x, en.y - p.y) < 115 + en.radius) {
-            this.damageEnemy(en, p.damage * 1.4, { procs: true, canCrit: true, color: '#ff2bd6' });
+            const bossMult = en.isBoss ? 0.38 : 1.0;
+            this.damageEnemy(en, p.damage * 1.25 * bossMult, {
+              procs: !en.isBoss,
+              canCrit: !en.isBoss,
+              color: '#ff2bd6',
+            });
           }
         }
       }
@@ -1022,16 +1035,27 @@ export class GameEngine {
 
   handlePlayerEnemyCollisions() {
     const p = this.player!;
+    let didStarHit = false;
     for (const en of this.enemies) {
       if (en.isDead) continue;
-      const d = Math.hypot(p.x - en.x, p.y - en.y);
-      if (d < p.radius + en.radius) {
+      const dx = p.x - en.x;
+      const dy = p.y - en.y;
+      const rSum = p.radius + en.radius;
+      if (dx * dx + dy * dy < rSum * rSum) {
         if (p.starTime > 0) {
-          this.damageEnemy(en, p.damage * 8, { procs: false, canCrit: true, color: '#ffee44' });
+          // Tick-rated Starman contact (no more 144Hz boss insta-delete!)
+          if (this.starContactTimer <= 0) {
+            const starDmg = en.isBoss ? p.damage * 1.6 : p.damage * 6.5;
+            this.damageEnemy(en, starDmg, { procs: false, canCrit: !en.isBoss, color: '#ffee44' });
+            didStarHit = true;
+          }
         } else {
           p.takeDamage(en.damage);
         }
       }
+    }
+    if (didStarHit) {
+      this.starContactTimer = 0.18;
     }
   }
 
@@ -1172,39 +1196,44 @@ export class GameEngine {
     }
   }
 
-  /** Safe chain lightning (Tesla Ukulele & Crit Lightning Affix) — NEVER recurses */
+  /** Optimized chain lightning (Tesla Ukulele & Crit Lightning) — throttled, squared-dist, zero lag! */
   triggerChainLightning(source: Enemy, maxTargets: number, damage: number) {
-    if (this.arcs.length > 28) return;
+    if (this.lightningCooldown > 0 || this.arcs.length >= 12) return;
+    this.lightningCooldown = 0.065;
+
     const hitSet = new Set<Enemy>([source]);
+    const cappedHops = Math.min(5, maxTargets);
     let currX = source.x;
     let currY = source.y;
+    const maxDist2 = 260 * 260;
 
-    for (let hop = 0; hop < maxTargets; hop++) {
+    for (let hop = 0; hop < cappedHops; hop++) {
       let best: Enemy | null = null;
-      let bestD = 260;
-      for (const en of this.enemies) {
+      let bestD2 = maxDist2;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const en = this.enemies[i];
         if (en.isDead || hitSet.has(en)) continue;
-        const d = Math.hypot(en.x - currX, en.y - currY);
-        if (d < bestD) {
-          bestD = d;
+        const dx = en.x - currX;
+        const dy = en.y - currY;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) {
+          bestD2 = d2;
           best = en;
         }
       }
       if (!best) break;
       hitSet.add(best);
 
-      // Build jagged pixel lightning arc polyline
-      const pts: { x: number; y: number }[] = [{ x: currX, y: currY }];
-      const segs = 4;
-      for (let s = 1; s < segs; s++) {
-        const t = s / segs;
-        pts.push({
-          x: currX + (best.x - currX) * t + (Math.random() - 0.5) * 26,
-          y: currY + (best.y - currY) * t + (Math.random() - 0.5) * 26,
+      if (this.arcs.length < 12) {
+        const midX = (currX + best.x) * 0.5 + (Math.random() - 0.5) * 28;
+        const midY = (currY + best.y) * 0.5 + (Math.random() - 0.5) * 28;
+        this.arcs.push({
+          pts: [{ x: currX, y: currY }, { x: midX, y: midY }, { x: best.x, y: best.y }],
+          life: 0.13,
+          maxLife: 0.13,
+          color: '#5cecff',
         });
       }
-      pts.push({ x: best.x, y: best.y });
-      this.arcs.push({ pts, life: 0.16, maxLife: 0.16, color: '#5cecff' });
 
       // procs: false prevents infinite chain lightning loops!
       this.damageEnemy(best, damage, { procs: false, canCrit: false, color: '#5cecff' });
@@ -1250,9 +1279,8 @@ export class GameEngine {
       soundEngine.playHitmarker(crit, p.comboMultiplier);
       this.hitSfxCooldown = 0.045;
     }
-    if (crit && dmg >= 35) {
-      this.addTrauma(0.14);
-      this.triggerHitStop(0.032);
+    if (crit && dmg >= 45) {
+      this.addTrauma(0.10);
     }
 
     const rounded = Math.round(dmg);
@@ -1327,7 +1355,7 @@ export class GameEngine {
 
     if (en.isBoss) {
       this.addTrauma(0.9);
-      this.triggerHitStop(0.095);
+      this.triggerHitStop(0.085, true);
       this.bosses = this.bosses.filter(b => !b.isDead);
       this.spawnPickup('boss_relic', en.x - 24, en.y, 0, getRandomRelic('rare'));
       this.spawnPickup('ammo', en.x + 28, en.y, 60);
