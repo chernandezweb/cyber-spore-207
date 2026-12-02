@@ -20,7 +20,7 @@ export class Player {
   starTime = 0;
   level = 1;
   xp = 0;
-  xpToNext = 160;
+  xpToNext = 110;
   stats = { damageMult: 1, attackSpeed: 1, critRate: 0, damage: 16 };
   items: RelicItem[] = [];
 
@@ -250,10 +250,10 @@ export class Player {
       this.xp -= this.xpToNext;
       this.level++;
       leveled++;
-      // Risk of Rain 2-style steeper XP progression (power comes from chosen upgrades & relics!)
-      this.xpToNext = Math.round(160 * Math.pow(1.48, this.level - 1));
-      this.maxHp += Math.round(this.def.maxHp * 0.10);
-      this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.25));
+      // Fast first level-up for early weapon unlock, then steep RoR2 curve
+      this.xpToNext = Math.round(110 * Math.pow(1.45, this.level - 1));
+      this.maxHp += Math.round(this.def.maxHp * 0.12);
+      this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.35));
       this.engine.addDamageNumber(this.x, this.y - 50, `LEVEL ${this.level}!`, '#ffbe0b', 1.6);
       this.engine.spawnBurst(this.x, this.y, '#ffbe0b', 28, 320);
       soundEngine.playRelicPickup();
@@ -293,7 +293,7 @@ export class Player {
       }
     }
 
-    // Subtle passive regen (medkits, Super-Shroom & Vampirism matter!)
-    this.heal((0.35 + this.level * 0.05) * dt * (this.outOfCombat > 6 ? 2.0 : 1), false);
+    // Comfortable early regen, still rewards healing items in heavy waves
+    this.heal((0.65 + this.level * 0.08) * dt * (this.outOfCombat > 5 ? 2.5 : 1), false);
   }
 }

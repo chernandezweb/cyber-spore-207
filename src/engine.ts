@@ -327,8 +327,8 @@ export class GameEngine {
   }
 
   get coeff(): number {
-    // True Risk of Rain 2-style accelerating time + stage difficulty coefficient
-    return (1 + (this.time / 60) * 0.48) * Math.pow(1.26, this.stage - 1);
+    // Gentle Stage 1 opening, steep Risk of Rain 2-style escalation on Stage 2+
+    return (1 + (this.time / 60) * 0.38) * Math.pow(1.26, this.stage - 1);
   }
 
   startRun(survivor: SurvivorId, aiEnabled: boolean) {
@@ -415,8 +415,8 @@ export class GameEngine {
     this.rings = [];
     this.vortices = [];
     this.bosses = [];
-    this.directorCredits = 30 + this.stage * 20;
-    this.spawnTimer = 2.0;
+    this.directorCredits = this.stage === 1 ? 20 : 28 + this.stage * 18;
+    this.spawnTimer = this.stage === 1 ? 2.4 : 1.8;
 
     if (!this.player) {
       this.player = new Player(this.survivorId, lvl.playerSpawn.x, lvl.playerSpawn.y, this);
@@ -1346,9 +1346,9 @@ export class GameEngine {
     p.gainXp(en.xpValue);
     for (const it of p.items) it.onKill?.(p, en, this);
 
-    // Random pickups (tighter RoR2 economy so ammo & healing feel earned)
-    if (Math.random() < 0.19) this.spawnPickup('ammo', en.x, en.y, 25);
-    else if (Math.random() < 0.045) this.spawnPickup('heal', en.x, en.y, 30);
+    // Random pickups (friendly early sustain while keeping late-game tactical)
+    if (Math.random() < 0.22) this.spawnPickup('ammo', en.x, en.y, 25);
+    else if (Math.random() < 0.065) this.spawnPickup('heal', en.x, en.y, 35);
 
     const col = en.isBoss ? '#ff0077' : en.type === 'goomba' ? '#00f3ff' : en.type === 'koopa' ? '#39ff14' : '#ff2bd6';
     this.spawnBurst(en.x, en.y, col, en.isBoss ? 75 : 14, en.isBoss ? 520 : 210);
@@ -1490,21 +1490,23 @@ export class GameEngine {
     const charging = tp?.state === 'charging';
     if (tp?.state === 'portal_open') return;
 
-    this.directorCredits += dt * (2.0 + 1.05 * this.coeff) * (charging ? 2.6 : 1);
+    const earlyEase = this.stage === 1 && this.time < 90 ? 0.65 : 1.0;
+    this.directorCredits += dt * (1.5 + 0.95 * this.coeff) * earlyEase * (charging ? 2.3 : 1);
     this.spawnTimer -= dt;
     if (this.spawnTimer > 0) return;
 
-    this.spawnTimer = charging ? 0.75 + Math.random() * 0.6 : 1.3 + Math.random() * 1.2;
+    this.spawnTimer = charging ? 0.85 + Math.random() * 0.6 : (this.stage === 1 ? 1.8 : 1.3) + Math.random() * 1.1;
     const alive = this.enemies.filter(e => !e.isDead).length;
-    const max = Math.min(75, 22 + this.stage * 6 + Math.floor(this.coeff * 2.5));
+    const max = Math.min(75, 14 + this.stage * 7 + Math.floor(this.coeff * 2.4));
 
-    // Higher stages spawn more elite Koopas, Wisps, and Piranha Spitters
-    const goombaChance = Math.max(0.22, 0.56 - (this.stage - 1) * 0.08);
-    const koopaChance = goombaChance + 0.30;
-    const wispChance = koopaChance + 0.14;
+    // Stage 1 is mostly Goombas + occasional Koopas/Wisps; Piranhas & elites ramp up on Stage 2+
+    const goombaChance = this.stage === 1 ? 0.72 : Math.max(0.22, 0.56 - (this.stage - 1) * 0.08);
+    const koopaChance = goombaChance + (this.stage === 1 ? 0.22 : 0.30);
+    const wispChance = this.stage === 1 ? 1.0 : koopaChance + 0.14;
 
+    const batchCap = this.stage === 1 && !charging ? 4 : 8;
     let spawned = 0;
-    while (this.directorCredits >= 8 && alive + spawned < max && spawned < 8) {
+    while (this.directorCredits >= 8 && alive + spawned < max && spawned < batchCap) {
       const sp = this.spawnPoints[Math.floor(Math.random() * this.spawnPoints.length)];
       const r = Math.random();
       const type = r < goombaChance ? 'goomba' : r < koopaChance ? 'koopa' : r < wispChance ? 'wisp' : 'piranha';

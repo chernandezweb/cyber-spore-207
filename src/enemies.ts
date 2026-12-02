@@ -12,11 +12,11 @@ interface EnemyBase {
 }
 
 const BASE: Record<EnemyType, EnemyBase> = {
-  goomba: { radius: 18, hp: 56, damage: 16, speed: 115, xp: 12, coins: 4, flying: false },
-  koopa: { radius: 22, hp: 120, damage: 22, speed: 182, xp: 24, coins: 8, flying: false },
-  wisp: { radius: 18, hp: 82, damage: 18, speed: 135, xp: 20, coins: 6, flying: true },
-  piranha: { radius: 24, hp: 165, damage: 24, speed: 78, xp: 30, coins: 10, flying: false },
-  bowser_boss: { radius: 65, hp: 4400, damage: 38, speed: 108, xp: 550, coins: 150, flying: false },
+  goomba: { radius: 18, hp: 38, damage: 11, speed: 102, xp: 14, coins: 4, flying: false },
+  koopa: { radius: 22, hp: 80, damage: 15, speed: 162, xp: 24, coins: 8, flying: false },
+  wisp: { radius: 18, hp: 58, damage: 13, speed: 122, xp: 20, coins: 6, flying: true },
+  piranha: { radius: 24, hp: 115, damage: 17, speed: 72, xp: 30, coins: 10, flying: false },
+  bowser_boss: { radius: 65, hp: 2900, damage: 28, speed: 98, xp: 550, coins: 150, flying: false },
 };
 
 export class Enemy {

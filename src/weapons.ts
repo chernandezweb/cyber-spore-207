@@ -9,8 +9,8 @@ export function createDefaultWeapons(): Record<WeaponType, WeaponDef> {
       slot: 1,
       maxAmmo: -1, // Infinite
       ammo: -1,
-      fireRate: 4.5, // shots/sec
-      damage: 18,
+      fireRate: 5.0, // shots/sec
+      damage: 21,
       spread: 0.06,
       pellets: 1,
       range: 800,
