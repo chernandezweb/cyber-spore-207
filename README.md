@@ -2,6 +2,8 @@
 > **2.5D Top-Down Action Roguelike Arena Shooter**  
 > *Boxhead: The Zombie Wars* mechanics × *Risk of Rain 2* escalating difficulty loop & stacking relics × Cyber-Bioluminescent Alien World
 
+**Live Demo:** https://chernandezweb.github.io/cyber-spore-207/
+
 ---
 
 ## 🎮 Boxhead Gameplay Highlights
@@ -47,3 +49,36 @@
 | **`F4`** | Toggle AI Auto-Pilot Tester |
 | **`M`** | Toggle Audio |
 | **`Esc`** | Pause / Main Menu |
+
+---
+
+## Tech Stack & Architecture
+
+- **Language:** TypeScript (strictly typed game entities, weapons, and state)
+- **Rendering:** Custom HTML5 Canvas 2.5D renderer with procedural pixel-art sprites
+- **Build & Packaging:** Vite (Web / GitHub Pages) + Tauri v2 (Desktop)
+
+```text
+src/
+├── engine.ts        # Fixed-timestep game loop & state management
+├── render.ts        # 2.5D Canvas renderer, lighting, and particles
+├── pathfinding.ts   # Grid-based horde navigation & obstacle avoidance
+├── weapons.ts       # 7-weapon arsenal, projectiles, and explosions
+├── enemies.ts       # Enemy archetypes, waves, and boss AI
+├── items.ts         # Stacking relic synergies
+├── survivors.ts     # Playable character classes & skills
+└── aiPilot.ts       # Autonomous F4 gameplay tester
+```
+
+## Local Development
+
+```bash
+npm install
+npm run dev
+```
+
+Build for production:
+
+```bash
+npm run build
+```
